@@ -1,0 +1,61 @@
+name: Build Unsigned iPadOS IPA
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: 'Unique bundle identifier for the unsigned IPA'
+        required: false
+        default: 'com.ipadoscalculator.app'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build unsigned arm64 IPA
+    # macOS GitHub-hosted runner with Xcode 15+ (iOS 17 SDK or newer).
+    runs-on: macos-15
+    env:
+      BUNDLE_ID: ${{ inputs.bundle_id || 'com.ipadoscalculator.app' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Xcode toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build unsigned arm64 IPA
+        # Uses the existing build-ipa.sh: -sdk iphoneos, ARCHS=arm64,
+        # IPHONEOS_DEPLOYMENT_TARGET=17.0, CODE_SIGNING_ALLOWED=NO.
+        run: ./scripts/build-ipa.sh
+
+      - name: Verify IPA before upload
+        run: |
+          set -euo pipefail
+          IPA="build/CalculatorApp-unsigned.ipa"
+          BINARY="build/Payload/CalculatorApp.app/CalculatorApp"
+          INFO="build/Payload/CalculatorApp.app/Info.plist"
+
+          test -s "$IPA"
+          unzip -tq "$IPA" > /dev/null
+          test "$(lipo -archs "$BINARY")" = "arm64"
+          test "$(plutil -extract MinimumOSVersion raw "$INFO")" = "17.0"
+          test "$(plutil -extract CFBundleIdentifier raw "$INFO")" = "$BUNDLE_ID"
+          test ! -d "build/Payload/CalculatorApp.app/_CodeSignature"
+          echo "Verified unsigned IPA: $IPA ($(du -h "$IPA" | cut -f1))"
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CalculatorApp-unsigned-IPA
+          path: build/CalculatorApp-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
